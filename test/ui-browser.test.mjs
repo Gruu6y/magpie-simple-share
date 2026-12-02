@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -615,17 +616,20 @@ describe("Headless Chrome UI & sandbox iframe E2E", () => {
           }
 
           if (p === "/" || p === "/index.html") {
+            const nonce = randomBytes(16).toString("base64");
             const html = fs
               .readFileSync(path.join(UI_DIR, "index.html"), "utf8")
-              .replaceAll("__SIMPLE_SHARE_TOKEN__", sessionToken);
+              .replaceAll("__SIMPLE_SHARE_TOKEN__", sessionToken)
+              .replaceAll("__CSP_NONCE__", nonce);
             return new Response(html, {
               headers: {
                 "content-type": mimeByExt[".html"],
                 "cache-control": "no-store",
                 "content-security-policy":
-                  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
-                  "connect-src 'self' http: https:; font-src 'self'; object-src 'none'; base-uri 'none'; " +
-                  "form-action 'none'",
+                  "default-src 'self'; img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; " +
+                  `script-src 'nonce-${nonce}' 'strict-dynamic'; style-src-elem 'nonce-${nonce}'; ` +
+                  "style-src-attr 'unsafe-inline'; connect-src 'self' http: https:; font-src 'self'; " +
+                  "object-src 'none'; base-uri 'none'; form-action 'none'",
               },
             });
           }
