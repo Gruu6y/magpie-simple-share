@@ -62,6 +62,43 @@ describe("Wave 2 control-plane, pairing, bridge & host-gateway security", () => 
     expect(extractedToken).toBe(srv.token);
     expect(extractedToken.length).toBe(64);
 
+    // WebKit's opaque sandbox needs nonces for CSS/modules and HTTP(S) API/icon
+    // sources. Check both HTML routes and freshness on successive responses.
+    const seenNonces = new Set();
+    for (const path of ["/", "/index.html"]) {
+      for (let response = 0; response < 2; response++) {
+        const res = await fetch(`${srv.url}${path}`, { headers: { origin: "null" } });
+        expect(res.status).toBe(200);
+        const csp = res.headers.get("content-security-policy") || "";
+        const directives = csp.split(";").map((directive) => directive.trim());
+        const nonce = csp.match(/script-src 'nonce-([A-Za-z0-9+/]{22}==)' 'strict-dynamic';/)?.[1];
+        expect(nonce).toBeTruthy();
+        expect(seenNonces.has(nonce)).toBe(false);
+        seenNonces.add(nonce);
+        expect(directives).toContain(`script-src 'nonce-${nonce}' 'strict-dynamic'`);
+        expect(directives).toContain(`style-src-elem 'nonce-${nonce}'`);
+        expect(directives).toContain("style-src 'self' 'unsafe-inline'");
+        expect(directives).toContain("style-src-attr 'unsafe-inline'");
+        expect(directives).toContain("default-src 'self'");
+        expect(directives).toContain("connect-src 'self' http: https:");
+        expect(directives).toContain("img-src 'self' http: https: data:");
+        expect(directives).toContain("font-src 'self'");
+        expect(directives).toContain("object-src 'none'");
+        expect(directives).toContain("base-uri 'none'");
+        expect(directives).toContain("form-action 'none'");
+        const body = await res.text();
+        expect(body).toContain(`<link rel="stylesheet" href="style.css" nonce="${nonce}" />`);
+        expect(body).toContain(`<script src="app.js" type="module" nonce="${nonce}"></script>`);
+        expect((body.match(/nonce="/g) || []).length).toBe(2);
+        expect(body).not.toContain("__CSP_NONCE__");
+        expect(body).not.toContain("__SIMPLE_SHARE_TOKEN__");
+        expect(parseTokenFromHtml(body)).toBe(srv.token);
+        for (const key of res.headers.keys()) {
+          expect(key.startsWith("access-control-")).toBe(false);
+        }
+      }
+    }
+
     // 3. /api/state rejects missing or wrong token
     expect((await fetch(`${srv.url}/api/state`)).status).toBe(401);
     expect(
